@@ -16,7 +16,7 @@ jobs:
         run: |
           ./gradlew generateLicenseReport
       - name: Upload dependency license report
-        uses: actions/upload-artifact@v3
+        uses: actions/upload-artifact@v4
         if: always()
         with:
           name: dependency-license-report.html
