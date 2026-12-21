@@ -12,6 +12,7 @@ import dev.vox.platform.kahpp.integration.KafkaStreamsTest;
 import dev.vox.platform.kahpp.step.StepConfiguration;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
@@ -23,6 +24,9 @@ import org.springframework.kafka.test.utils.KafkaTestUtils;
 
 @SpringBootTest(classes = FilterTombstoneTest.KStreamsTest.class)
 class FilterTombstoneTest extends AbstractKaHPPTest {
+
+  private static final Duration METRIC_TIMEOUT = Duration.ofSeconds(10);
+  private static final Duration METRIC_POLL_INTERVAL = Duration.ofMillis(100);
 
   private final Fixture tombstoneFixture = new Fixture();
 
@@ -67,18 +71,36 @@ class FilterTombstoneTest extends AbstractKaHPPTest {
         .isInstanceOf(IllegalStateException.class);
   }
 
+  /**
+   * The stream processes records asynchronously, so the counter may lag behind the produce
+   * acknowledgement. Poll until it reaches the expected value instead of asserting once.
+   */
   private void assertFilterTombstoneMetric(double expected, boolean forwarded) {
-    assertThat(
-            meterRegistry
-                .get("kahpp.filter")
-                .tag("step", "FilterTombstone")
-                .tag("step_name", "dropTombstoneRecords")
-                .tag("forwarded", Boolean.toString(forwarded))
-                .counters()
-                .stream()
-                .mapToDouble(Counter::count)
-                .sum())
-        .isEqualTo(expected);
+    final long deadline = System.nanoTime() + METRIC_TIMEOUT.toNanos();
+    double actual = filterTombstoneCount(forwarded);
+    while (actual != expected && System.nanoTime() < deadline) {
+      try {
+        Thread.sleep(METRIC_POLL_INTERVAL.toMillis());
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+        break;
+      }
+      actual = filterTombstoneCount(forwarded);
+    }
+
+    assertThat(actual).isEqualTo(expected);
+  }
+
+  private double filterTombstoneCount(boolean forwarded) {
+    return meterRegistry
+        .get("kahpp.filter")
+        .tag("step", "FilterTombstone")
+        .tag("step_name", "dropTombstoneRecords")
+        .tag("forwarded", Boolean.toString(forwarded))
+        .counters()
+        .stream()
+        .mapToDouble(Counter::count)
+        .sum();
   }
 
   @SuppressWarnings("PMD.TestClassWithoutTestCases")
